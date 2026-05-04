@@ -3,23 +3,19 @@ package choose
 import (
 	"errors"
 	"fmt"
-	"os"
 	"slices"
 	"sort"
 	"strings"
 
 	"github.com/charmbracelet/bubbles/help"
 	"github.com/charmbracelet/bubbles/paginator"
-	tea "github.com/charmbracelet/bubbletea"
+	"github.com/charmbracelet/gum/internal/run"
 	"github.com/charmbracelet/gum/internal/stdin"
-	"github.com/charmbracelet/gum/internal/timeout"
 	"github.com/charmbracelet/gum/internal/tty"
 	"github.com/charmbracelet/gum/style"
 	"github.com/charmbracelet/lipgloss"
 )
 
-// Run provides a shell script interface for choosing between different through
-// options.
 func (o Options) Run() error {
 	var (
 		subduedStyle     = lipgloss.NewStyle().Foreground(lipgloss.AdaptiveColor{Light: "#847A85", Dark: "#979797"})
@@ -36,9 +32,7 @@ func (o Options) Run() error {
 		o.Options = strings.Split(input, o.InputDelimiter)
 	}
 
-	// normalize options into a map
 	options := map[string]string{}
-	// keep the labels in the user-provided order
 	var labels []string
 	for _, opt := range o.Options {
 		if o.LabelDelimiter == "" {
@@ -61,8 +55,6 @@ func (o Options) Run() error {
 		return nil
 	}
 
-	// We don't need to display prefixes if we are only picking one option.
-	// Simply displaying the cursor is enough.
 	if o.Limit == 1 && !o.NoLimit {
 		o.SelectedPrefix = ""
 		o.UnselectedPrefix = ""
@@ -79,22 +71,16 @@ func (o Options) Run() error {
 
 	isSelectAll := len(o.Selected) == 1 && o.Selected[0] == "*"
 
-	// Keep track of the selected items.
 	currentSelected := 0
-	// Check if selected items should be used.
 	hasSelectedItems := len(o.Selected) > 0
 	startingIndex := 0
 	currentOrder := 0
 	items := make([]item, len(o.Options))
 	for i, option := range o.Options {
 		var order int
-		// Check if the option should be selected.
 		isSelected := hasSelectedItems && currentSelected < o.Limit && (isSelectAll || slices.Contains(o.Selected, option))
-		// If the option is selected then increment the current selected count.
 		if isSelected {
 			if o.Limit == 1 {
-				// When the user can choose only one option don't select the option but
-				// start with the cursor hovering over it.
 				startingIndex = i
 				isSelected = false
 			} else {
@@ -106,8 +92,6 @@ func (o Options) Run() error {
 		items[i] = item{text: option, selected: isSelected, order: order}
 	}
 
-	// Use the pagination model to display the current and total number of
-	// pages.
 	top, right, bottom, left := style.ParsePadding(o.Padding)
 	pager := paginator.New()
 	pager.SetTotalPages((len(items) + o.Height - 1) / o.Height)
@@ -149,19 +133,11 @@ func (o Options) Run() error {
 		keymap:            km,
 	}
 
-	ctx, cancel := timeout.Context(o.Timeout)
-	defer cancel()
-
-	// Disable Keybindings since we will control it ourselves.
-	tm, err := tea.NewProgram(
-		m,
-		tea.WithOutput(os.Stderr),
-		tea.WithContext(ctx),
-	).Run()
+	tm, _, err := run.RunSimple(m, o.Timeout)
 	if err != nil {
 		return fmt.Errorf("unable to pick selection: %w", err)
 	}
-	m = tm.(model)
+	m = tm
 	if !m.submitted {
 		return errors.New("nothing selected")
 	}

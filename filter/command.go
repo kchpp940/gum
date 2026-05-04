@@ -3,7 +3,6 @@ package filter
 import (
 	"errors"
 	"fmt"
-	"os"
 	"slices"
 	"strings"
 
@@ -12,16 +11,14 @@ import (
 	"github.com/charmbracelet/bubbles/viewport"
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/gum/internal/files"
+	"github.com/charmbracelet/gum/internal/run"
 	"github.com/charmbracelet/gum/internal/stdin"
-	"github.com/charmbracelet/gum/internal/timeout"
 	"github.com/charmbracelet/gum/internal/tty"
 	"github.com/charmbracelet/gum/style"
 	"github.com/charmbracelet/x/ansi"
 	"github.com/sahilm/fuzzy"
 )
 
-// Run provides a shell script interface for filtering through options, powered
-// by the textinput bubble.
 func (o Options) Run() error {
 	i := textinput.New()
 	i.Focus()
@@ -46,17 +43,7 @@ func (o Options) Run() error {
 		return errors.New("no options provided, see `gum filter --help`")
 	}
 
-	ctx, cancel := timeout.Context(o.Timeout)
-	defer cancel()
-
-	options := []tea.ProgramOption{
-		tea.WithOutput(os.Stderr),
-		tea.WithReportFocus(),
-		tea.WithContext(ctx),
-	}
-	if o.Height == 0 {
-		options = append(options, tea.WithAltScreen())
-	}
+	useAltScreen := o.Height == 0
 
 	var matches []fuzzy.Match
 	if o.Value != "" {
@@ -143,7 +130,13 @@ func (o Options) Run() error {
 		}
 	}
 
-	tm, err := tea.NewProgram(m, options...).Run()
+	var tm tea.Model
+	var err error
+	if useAltScreen {
+		tm, _, err = run.RunSimple(m, o.Timeout, run.WithAltScreen(), run.WithReportFocus())
+	} else {
+		tm, _, err = run.RunSimple(m, o.Timeout, run.WithReportFocus())
+	}
 	if err != nil {
 		return fmt.Errorf("unable to run filter: %w", err)
 	}
@@ -153,9 +146,6 @@ func (o Options) Run() error {
 		return errors.New("nothing selected")
 	}
 
-	// allSelections contains values only if limit is greater
-	// than 1 or if flag --no-limit is passed, hence there is
-	// no need to further checks
 	if len(m.selected) > 0 {
 		o.checkSelected(m)
 	} else if len(m.matches) > m.cursor && m.cursor >= 0 {

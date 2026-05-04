@@ -159,6 +159,8 @@ type model struct {
 
 func (m model) Init() tea.Cmd { return textinput.Blink }
 
+func (m model) Submitted() bool { return m.submitted }
+
 func (m model) View() string {
 	if m.quitting {
 		return ""

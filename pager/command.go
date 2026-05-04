@@ -6,13 +6,10 @@ import (
 
 	"github.com/charmbracelet/bubbles/help"
 	"github.com/charmbracelet/bubbles/viewport"
-	tea "github.com/charmbracelet/bubbletea"
+	"github.com/charmbracelet/gum/internal/run"
 	"github.com/charmbracelet/gum/internal/stdin"
-	"github.com/charmbracelet/gum/internal/timeout"
 )
 
-// Run provides a shell script interface for the viewport bubble.
-// https://github.com/charmbracelet/bubbles/viewport
 func (o Options) Run() error {
 	vp := viewport.New(o.Style.Width, o.Style.Height)
 	vp.Style = o.Style.ToLipgloss()
@@ -23,7 +20,6 @@ func (o Options) Run() error {
 			return fmt.Errorf("unable to read stdin")
 		}
 		if stdin != "" {
-			// Sanitize the input from stdin by removing backspace sequences.
 			backspace := regexp.MustCompile(".\x08")
 			o.Content = backspace.ReplaceAllString(stdin, "")
 		} else {
@@ -44,15 +40,7 @@ func (o Options) Run() error {
 		keymap:              defaultKeymap(),
 	}
 
-	ctx, cancel := timeout.Context(o.Timeout)
-	defer cancel()
-
-	_, err := tea.NewProgram(
-		m,
-		tea.WithAltScreen(),
-		tea.WithReportFocus(),
-		tea.WithContext(ctx),
-	).Run()
+	_, _, err := run.RunSimple(m, o.Timeout, run.WithAltScreen(), run.WithReportFocus())
 	if err != nil {
 		return fmt.Errorf("unable to start program: %w", err)
 	}

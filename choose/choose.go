@@ -131,6 +131,8 @@ type item struct {
 
 func (m model) Init() tea.Cmd { return nil }
 
+func (m model) Submitted() bool { return m.submitted }
+
 func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	switch msg := msg.(type) {
 	case tea.WindowSizeMsg:
