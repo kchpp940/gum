@@ -1,15 +1,20 @@
 package confirm
 
 import (
+	"context"
 	"fmt"
+	"os"
 
 	"github.com/charmbracelet/bubbles/help"
+	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/gum/internal/exit"
-	"github.com/charmbracelet/gum/internal/run"
 	"github.com/charmbracelet/gum/internal/stdin"
+	"github.com/charmbracelet/gum/internal/timeout"
 	"github.com/charmbracelet/gum/style"
 )
 
+// Run provides a shell script interface for prompting a user to confirm an
+// action with an affirmative or negative answer.
 func (o Options) Run() error {
 	line, err := stdin.Read(stdin.SingleLine(true))
 	if err == nil {
@@ -20,6 +25,9 @@ func (o Options) Run() error {
 			return exit.ErrExit(1)
 		}
 	}
+
+	ctx, cancel := timeout.Context(o.Timeout)
+	defer cancel()
 
 	top, right, bottom, left := style.ParsePadding(o.Padding)
 	m := model{
@@ -37,12 +45,15 @@ func (o Options) Run() error {
 		promptStyle:      o.PromptStyle.ToLipgloss(),
 		padding:          []int{top, right, bottom, left},
 	}
-
-	tm, isTimeout, err := run.RunSimple(m, o.Timeout)
-	if err != nil && !isTimeout {
+	tm, err := tea.NewProgram(
+		m,
+		tea.WithOutput(os.Stderr),
+		tea.WithContext(ctx),
+	).Run()
+	if err != nil && ctx.Err() != context.DeadlineExceeded {
 		return fmt.Errorf("unable to confirm: %w", err)
 	}
-	m = tm
+	m = tm.(model)
 
 	if o.ShowOutput {
 		confirmationText := m.negative
