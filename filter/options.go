@@ -3,6 +3,7 @@ package filter
 import (
 	"time"
 
+	"github.com/charmbracelet/gum/internal/session"
 	"github.com/charmbracelet/gum/style"
 )
 
@@ -45,4 +46,6 @@ type Options struct {
 
 	// Deprecated: use [FuzzySort]. This will be removed at some point.
 	Sort bool `help:"Sort fuzzy results by their scores" default:"true" env:"GUM_FILTER_FUZZY_SORT" negatable:"" hidden:""`
+
+	Session session.Options `embed:"" prefix:"session." envprefix:"GUM_SESSION_"`
 }

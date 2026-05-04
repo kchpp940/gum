@@ -3,6 +3,7 @@ package choose
 import (
 	"time"
 
+	"github.com/charmbracelet/gum/internal/session"
 	"github.com/charmbracelet/gum/style"
 )
 
@@ -32,4 +33,6 @@ type Options struct {
 	HeaderStyle       style.Styles `embed:"" prefix:"header." set:"defaultForeground=99" envprefix:"GUM_CHOOSE_HEADER_"`
 	ItemStyle         style.Styles `embed:"" prefix:"item." hidden:"" envprefix:"GUM_CHOOSE_ITEM_"`
 	SelectedItemStyle style.Styles `embed:"" prefix:"selected." set:"defaultForeground=212" envprefix:"GUM_CHOOSE_SELECTED_"`
+
+	Session session.Options `embed:"" prefix:"session." envprefix:"GUM_SESSION_"`
 }

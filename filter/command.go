@@ -11,18 +11,23 @@ import (
 	"github.com/charmbracelet/bubbles/textinput"
 	"github.com/charmbracelet/bubbles/viewport"
 	tea "github.com/charmbracelet/bubbletea"
+	"github.com/charmbracelet/gum/internal/exit"
 	"github.com/charmbracelet/gum/internal/files"
+	"github.com/charmbracelet/gum/internal/session"
 	"github.com/charmbracelet/gum/internal/stdin"
 	"github.com/charmbracelet/gum/internal/timeout"
 	"github.com/charmbracelet/gum/internal/tty"
+	"github.com/charmbracelet/gum/internal/version"
 	"github.com/charmbracelet/gum/style"
 	"github.com/charmbracelet/x/ansi"
 	"github.com/sahilm/fuzzy"
 )
 
-// Run provides a shell script interface for filtering through options, powered
-// by the textinput bubble.
 func (o Options) Run() error {
+	if o.Session.Replay != "" {
+		return o.replay()
+	}
+
 	i := textinput.New()
 	i.Focus()
 
@@ -84,7 +89,11 @@ func (o Options) Run() error {
 	}
 
 	if o.SelectIfOne && len(matches) == 1 {
-		tty.Println(matches[0].Str)
+		output := matches[0].Str
+		tty.Println(output)
+		if o.Session.Record != "" {
+			o.recordResult(output, []string{output}, true, nil)
+		}
 		return nil
 	}
 
@@ -143,32 +152,136 @@ func (o Options) Run() error {
 		}
 	}
 
+	if o.Session.Record != "" {
+		rec := session.NewRecorder(session.CmdFilter, version.GetVersion()).WithPath(o.Session.Record)
+		rec.Session().Description = o.Session.SessionDesc
+		filter := session.NewEventFilter(rec.Session())
+		options = append(options, tea.WithFilter(filter.Filter))
+	}
+
 	tm, err := tea.NewProgram(m, options...).Run()
 	if err != nil {
+		var exitErr exit.ErrExit
+		if errors.As(err, &exitErr) {
+			if o.Session.Record != "" {
+				o.recordResult("", nil, false, err)
+			}
+			return err
+		}
+		if errors.Is(err, tea.ErrInterrupted) {
+			if o.Session.Record != "" {
+				o.recordResult("", nil, false, err)
+			}
+			return err
+		}
+		if o.Session.Record != "" {
+			o.recordResult("", nil, false, err)
+		}
 		return fmt.Errorf("unable to run filter: %w", err)
 	}
 
 	m = tm.(model)
 	if !m.submitted {
-		return errors.New("nothing selected")
+		err = errors.New("nothing selected")
+		if o.Session.Record != "" {
+			o.recordResult("", nil, false, err)
+		}
+		return err
 	}
 
-	// allSelections contains values only if limit is greater
-	// than 1 or if flag --no-limit is passed, hence there is
-	// no need to further checks
+	var output string
+	var selected []string
 	if len(m.selected) > 0 {
-		o.checkSelected(m)
+		out := make([]string, 0, len(m.selected))
+		for k := range m.selected {
+			out = append(out, k)
+		}
+		output = strings.Join(out, o.OutputDelimiter)
+		selected = out
+		tty.Println(output)
 	} else if len(m.matches) > m.cursor && m.cursor >= 0 {
-		tty.Println(m.matches[m.cursor].Str)
+		output = m.matches[m.cursor].Str
+		selected = []string{output}
+		tty.Println(output)
+	}
+
+	if o.Session.Record != "" {
+		o.recordResult(output, selected, true, nil)
 	}
 
 	return nil
 }
 
-func (o Options) checkSelected(m model) {
-	out := make([]string, 0, len(m.selected))
-	for k := range m.selected {
-		out = append(out, k)
+func (o Options) replay() error {
+	s, err := session.Load(o.Session.Replay)
+	if err != nil {
+		return err
 	}
-	tty.Println(strings.Join(out, o.OutputDelimiter))
+
+	if s.Command != session.CmdFilter {
+		return fmt.Errorf("session file is for %q command, expected %q", s.Command, session.CmdFilter)
+	}
+
+	result, err := session.ReplayResult(s)
+	if err != nil {
+		return err
+	}
+
+	if result.Aborted {
+		if result.Error != "" {
+			return errors.New(result.Error)
+		}
+		return errors.New("nothing selected")
+	}
+
+	if result.Output != "" {
+		tty.Println(result.Output)
+	}
+
+	return nil
+}
+
+func (o Options) recordResult(output string, selected []string, submitted bool, runErr error) error {
+	rec := session.NewRecorder(session.CmdFilter, version.GetVersion()).WithPath(o.Session.Record)
+	rec.Session().Description = o.Session.SessionDesc
+
+	args := session.FilterArgs{
+		Options:          o.Options,
+		Indicator:        o.Indicator,
+		Limit:            o.Limit,
+		NoLimit:          o.NoLimit,
+		SelectIfOne:      o.SelectIfOne,
+		Selected:         o.Selected,
+		ShowHelp:         o.ShowHelp,
+		Strict:           o.Strict,
+		SelectedPrefix:   o.SelectedPrefix,
+		UnselectedPrefix: o.UnselectedPrefix,
+		Header:           o.Header,
+		Placeholder:      o.Placeholder,
+		Prompt:           o.Prompt,
+		Width:            o.Width,
+		Height:           o.Height,
+		Value:            o.Value,
+		Reverse:          o.Reverse,
+		Fuzzy:            o.Fuzzy,
+		FuzzySort:        o.FuzzySort,
+		InputDelimiter:   o.InputDelimiter,
+		OutputDelimiter:  o.OutputDelimiter,
+		Timeout:          o.Timeout.String(),
+	}
+	if err := rec.SetArgs(args); err != nil {
+		return err
+	}
+
+	rec.WithOutput(&output).WithSelected(&selected)
+
+	if runErr != nil {
+		return rec.RecordResult(1, runErr)
+	}
+
+	if !submitted {
+		return rec.RecordResult(1, errors.New("nothing selected"))
+	}
+
+	return rec.RecordResult(0, nil)
 }

@@ -3,6 +3,7 @@ package input
 import (
 	"time"
 
+	"github.com/charmbracelet/gum/internal/session"
 	"github.com/charmbracelet/gum/style"
 )
 
@@ -24,4 +25,6 @@ type Options struct {
 	Timeout          time.Duration `help:"Timeout until input aborts" default:"0s" env:"GUM_INPUT_TIMEOUT"`
 	StripANSI        bool          `help:"Strip ANSI sequences when reading from STDIN" default:"true" negatable:"" env:"GUM_INPUT_STRIP_ANSI"`
 	Padding          string        `help:"Padding" default:"${defaultPadding}" group:"Style Flags" env:"GUM_INPUT_PADDING"`
+
+	Session session.Options `embed:"" prefix:"session." envprefix:"GUM_SESSION_"`
 }

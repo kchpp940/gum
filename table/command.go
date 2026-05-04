@@ -2,14 +2,17 @@ package table
 
 import (
 	"encoding/csv"
+	"errors"
 	"fmt"
 	"os"
 
 	"github.com/charmbracelet/bubbles/help"
 	"github.com/charmbracelet/bubbles/table"
 	tea "github.com/charmbracelet/bubbletea"
+	"github.com/charmbracelet/gum/internal/session"
 	"github.com/charmbracelet/gum/internal/stdin"
 	"github.com/charmbracelet/gum/internal/timeout"
+	"github.com/charmbracelet/gum/internal/version"
 	"github.com/charmbracelet/gum/style"
 	"github.com/charmbracelet/lipgloss"
 	ltable "github.com/charmbracelet/lipgloss/table"
@@ -18,8 +21,11 @@ import (
 	"golang.org/x/text/transform"
 )
 
-// Run provides a shell script interface for rendering tabular data (CSV).
 func (o Options) Run() error {
+	if o.Session.Replay != "" {
+		return o.replay()
+	}
+
 	var input *os.File
 	if o.File != "" {
 		var err error
@@ -33,7 +39,7 @@ func (o Options) Run() error {
 		}
 		input = os.Stdin
 	}
-	defer input.Close() //nolint: errcheck
+	defer input.Close()
 
 	transformer := unicode.BOMOverride(encoding.Nop.NewDecoder())
 	reader := csv.NewReader(transform.NewReader(input, transformer))
@@ -50,8 +56,6 @@ func (o Options) Run() error {
 
 	var columnNames []string
 	var err error
-	// If no columns are provided we'll use the first row of the CSV as the
-	// column names.
 	if len(o.Columns) <= 0 {
 		columnNames, err = reader.Read()
 		if err != nil {
@@ -93,7 +97,6 @@ func (o Options) Run() error {
 			return fmt.Errorf("invalid number of columns")
 		}
 
-		// fixes the data in case we have more columns than rows:
 		for len(data[row]) < len(columns) {
 			data[row] = append(data[row], "")
 		}
@@ -137,44 +140,144 @@ func (o Options) Run() error {
 		opts = append(opts, table.WithHeight(o.Height-top-bottom))
 	}
 
-	table := table.New(opts...)
+	tbl := table.New(opts...)
 
 	ctx, cancel := timeout.Context(o.Timeout)
 	defer cancel()
 
 	m := model{
-		table:     table,
+		table:     tbl,
 		showHelp:  o.ShowHelp,
 		hideCount: o.HideCount,
 		help:      help.New(),
 		keymap:    defaultKeymap(),
 		padding:   []int{top, right, bottom, left},
 	}
-	tm, err := tea.NewProgram(
-		m,
+
+	progOpts := []tea.ProgramOption{
 		tea.WithOutput(os.Stderr),
 		tea.WithContext(ctx),
-	).Run()
+	}
+
+	if o.Session.Record != "" {
+		rec := session.NewRecorder(session.CmdTable, version.GetVersion()).WithPath(o.Session.Record)
+		rec.Session().Description = o.Session.SessionDesc
+		filter := session.NewEventFilter(rec.Session())
+		progOpts = append(progOpts, tea.WithFilter(filter.Filter))
+	}
+
+	tm, err := tea.NewProgram(m, progOpts...).Run()
 	if err != nil {
+		if o.Session.Record != "" {
+			o.recordResult(nil, false, err)
+		}
 		return fmt.Errorf("failed to start tea program: %w", err)
 	}
 
 	if tm == nil {
-		return fmt.Errorf("failed to get selection")
+		err = fmt.Errorf("failed to get selection")
+		if o.Session.Record != "" {
+			o.recordResult(nil, false, err)
+		}
+		return err
 	}
 
 	m = tm.(model)
+	var output []string
 	if o.ReturnColumn > 0 && o.ReturnColumn <= len(m.selected) {
-		if err = writer.Write([]string{m.selected[o.ReturnColumn-1]}); err != nil {
+		output = []string{m.selected[o.ReturnColumn-1]}
+		if err = writer.Write(output); err != nil {
+			if o.Session.Record != "" {
+				o.recordResult(nil, false, err)
+			}
 			return fmt.Errorf("failed to write col %d of selected row: %w", o.ReturnColumn, err)
 		}
 	} else {
+		output = m.selected
 		if err = writer.Write([]string(m.selected)); err != nil {
+			if o.Session.Record != "" {
+				o.recordResult(nil, false, err)
+			}
 			return fmt.Errorf("failed to write selected row: %w", err)
 		}
 	}
 
 	writer.Flush()
 
+	if o.Session.Record != "" {
+		o.recordResult(output, true, nil)
+	}
+
 	return nil
+}
+
+func (o Options) replay() error {
+	s, err := session.Load(o.Session.Replay)
+	if err != nil {
+		return err
+	}
+
+	if s.Command != session.CmdTable {
+		return fmt.Errorf("session file is for %q command, expected %q", s.Command, session.CmdTable)
+	}
+
+	result, err := session.ReplayResult(s)
+	if err != nil {
+		return err
+	}
+
+	if result.Aborted {
+		if result.Error != "" {
+			return errors.New(result.Error)
+		}
+		return errors.New("no selection made")
+	}
+
+	if result.Selected != nil {
+		writer := csv.NewWriter(os.Stdout)
+		writer.Comma = rune(o.Separator[0])
+		if o.ReturnColumn > 0 && o.ReturnColumn <= len(result.Selected) {
+			writer.Write([]string{result.Selected[o.ReturnColumn-1]})
+		} else {
+			writer.Write(result.Selected)
+		}
+		writer.Flush()
+	}
+
+	return nil
+}
+
+func (o Options) recordResult(selected []string, submitted bool, runErr error) error {
+	rec := session.NewRecorder(session.CmdTable, version.GetVersion()).WithPath(o.Session.Record)
+	rec.Session().Description = o.Session.SessionDesc
+
+	args := session.TableArgs{
+		File:            o.File,
+		Columns:         o.Columns,
+		Widths:          o.Widths,
+		Height:          o.Height,
+		Print:           o.Print,
+		Border:          o.Border,
+		ShowHelp:        o.ShowHelp,
+		HideCount:       o.HideCount,
+		LazyQuotes:      o.LazyQuotes,
+		FieldsPerRecord: o.FieldsPerRecord,
+		ReturnColumn:    o.ReturnColumn,
+		Timeout:         o.Timeout.String(),
+	}
+	if err := rec.SetArgs(args); err != nil {
+		return err
+	}
+
+	rec.WithSelected(&selected)
+
+	if runErr != nil {
+		return rec.RecordResult(1, runErr)
+	}
+
+	if !submitted {
+		return rec.RecordResult(1, errors.New("no selection made"))
+	}
+
+	return rec.RecordResult(0, nil)
 }

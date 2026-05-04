@@ -11,16 +11,21 @@ import (
 	"github.com/charmbracelet/bubbles/help"
 	"github.com/charmbracelet/bubbles/paginator"
 	tea "github.com/charmbracelet/bubbletea"
+	"github.com/charmbracelet/gum/internal/exit"
+	"github.com/charmbracelet/gum/internal/session"
 	"github.com/charmbracelet/gum/internal/stdin"
 	"github.com/charmbracelet/gum/internal/timeout"
 	"github.com/charmbracelet/gum/internal/tty"
+	"github.com/charmbracelet/gum/internal/version"
 	"github.com/charmbracelet/gum/style"
 	"github.com/charmbracelet/lipgloss"
 )
 
-// Run provides a shell script interface for choosing between different through
-// options.
 func (o Options) Run() error {
+	if o.Session.Replay != "" {
+		return o.replay()
+	}
+
 	var (
 		subduedStyle     = lipgloss.NewStyle().Foreground(lipgloss.AdaptiveColor{Light: "#847A85", Dark: "#979797"})
 		verySubduedStyle = lipgloss.NewStyle().Foreground(lipgloss.AdaptiveColor{Light: "#DDDADA", Dark: "#3C3C3C"})
@@ -36,9 +41,7 @@ func (o Options) Run() error {
 		o.Options = strings.Split(input, o.InputDelimiter)
 	}
 
-	// normalize options into a map
 	options := map[string]string{}
-	// keep the labels in the user-provided order
 	var labels []string
 	for _, opt := range o.Options {
 		if o.LabelDelimiter == "" {
@@ -57,12 +60,14 @@ func (o Options) Run() error {
 	}
 
 	if o.SelectIfOne && len(o.Options) == 1 {
-		fmt.Println(options[o.Options[0]])
+		output := options[o.Options[0]]
+		tty.Println(output)
+		if o.Session.Record != "" {
+			o.recordResult(output, []string{output}, true, nil)
+		}
 		return nil
 	}
 
-	// We don't need to display prefixes if we are only picking one option.
-	// Simply displaying the cursor is enough.
 	if o.Limit == 1 && !o.NoLimit {
 		o.SelectedPrefix = ""
 		o.UnselectedPrefix = ""
@@ -79,22 +84,16 @@ func (o Options) Run() error {
 
 	isSelectAll := len(o.Selected) == 1 && o.Selected[0] == "*"
 
-	// Keep track of the selected items.
 	currentSelected := 0
-	// Check if selected items should be used.
 	hasSelectedItems := len(o.Selected) > 0
 	startingIndex := 0
 	currentOrder := 0
 	items := make([]item, len(o.Options))
 	for i, option := range o.Options {
 		var order int
-		// Check if the option should be selected.
 		isSelected := hasSelectedItems && currentSelected < o.Limit && (isSelectAll || slices.Contains(o.Selected, option))
-		// If the option is selected then increment the current selected count.
 		if isSelected {
 			if o.Limit == 1 {
-				// When the user can choose only one option don't select the option but
-				// start with the cursor hovering over it.
 				startingIndex = i
 				isSelected = false
 			} else {
@@ -106,8 +105,6 @@ func (o Options) Run() error {
 		items[i] = item{text: option, selected: isSelected, order: order}
 	}
 
-	// Use the pagination model to display the current and total number of
-	// pages.
 	top, right, bottom, left := style.ParsePadding(o.Padding)
 	pager := paginator.New()
 	pager.SetTotalPages((len(items) + o.Height - 1) / o.Height)
@@ -152,18 +149,45 @@ func (o Options) Run() error {
 	ctx, cancel := timeout.Context(o.Timeout)
 	defer cancel()
 
-	// Disable Keybindings since we will control it ourselves.
-	tm, err := tea.NewProgram(
-		m,
+	progOpts := []tea.ProgramOption{
 		tea.WithOutput(os.Stderr),
 		tea.WithContext(ctx),
-	).Run()
+	}
+
+	if o.Session.Record != "" {
+		rec := session.NewRecorder(session.CmdChoose, version.GetVersion()).WithPath(o.Session.Record)
+		rec.Session().Description = o.Session.SessionDesc
+		filter := session.NewEventFilter(rec.Session())
+		progOpts = append(progOpts, tea.WithFilter(filter.Filter))
+	}
+
+	tm, err := tea.NewProgram(m, progOpts...).Run()
 	if err != nil {
+		var exitErr exit.ErrExit
+		if errors.As(err, &exitErr) {
+			if o.Session.Record != "" {
+				o.recordResult("", nil, false, err)
+			}
+			return err
+		}
+		if errors.Is(err, tea.ErrInterrupted) {
+			if o.Session.Record != "" {
+				o.recordResult("", nil, false, err)
+			}
+			return err
+		}
+		if o.Session.Record != "" {
+			o.recordResult("", nil, false, err)
+		}
 		return fmt.Errorf("unable to pick selection: %w", err)
 	}
 	m = tm.(model)
 	if !m.submitted {
-		return errors.New("nothing selected")
+		err = errors.New("nothing selected")
+		if o.Session.Record != "" {
+			o.recordResult("", nil, false, err)
+		}
+		return err
 	}
 	if o.Ordered && o.Limit > 1 {
 		sort.Slice(m.items, func(i, j int) bool {
@@ -177,6 +201,81 @@ func (o Options) Run() error {
 			out = append(out, options[item.text])
 		}
 	}
-	tty.Println(strings.Join(out, o.OutputDelimiter))
+	output := strings.Join(out, o.OutputDelimiter)
+	tty.Println(output)
+
+	if o.Session.Record != "" {
+		o.recordResult(output, out, true, nil)
+	}
+
 	return nil
+}
+
+func (o Options) replay() error {
+	s, err := session.Load(o.Session.Replay)
+	if err != nil {
+		return err
+	}
+
+	if s.Command != session.CmdChoose {
+		return fmt.Errorf("session file is for %q command, expected %q", s.Command, session.CmdChoose)
+	}
+
+	result, err := session.ReplayResult(s)
+	if err != nil {
+		return err
+	}
+
+	if result.Aborted {
+		if result.Error != "" {
+			return errors.New(result.Error)
+		}
+		return errors.New("nothing selected")
+	}
+
+	if result.Output != "" {
+		tty.Println(result.Output)
+	}
+
+	return nil
+}
+
+func (o Options) recordResult(output string, selected []string, submitted bool, runErr error) error {
+	rec := session.NewRecorder(session.CmdChoose, version.GetVersion()).WithPath(o.Session.Record)
+	rec.Session().Description = o.Session.SessionDesc
+
+	args := session.ChooseArgs{
+		Options:          o.Options,
+		Limit:            o.Limit,
+		Height:           o.Height,
+		Cursor:           o.Cursor,
+		Header:           o.Header,
+		SelectedPrefix:   o.SelectedPrefix,
+		UnselectedPrefix: o.UnselectedPrefix,
+		CursorPrefix:     o.CursorPrefix,
+		Selected:         o.Selected,
+		Ordered:          o.Ordered,
+		SelectIfOne:      o.SelectIfOne,
+		InputDelimiter:   o.InputDelimiter,
+		OutputDelimiter:  o.OutputDelimiter,
+		LabelDelimiter:   o.LabelDelimiter,
+		Timeout:          o.Timeout.String(),
+		NoLimit:          o.NoLimit,
+		ShowHelp:         o.ShowHelp,
+	}
+	if err := rec.SetArgs(args); err != nil {
+		return err
+	}
+
+	rec.WithOutput(&output).WithSelected(&selected)
+
+	if runErr != nil {
+		return rec.RecordResult(1, runErr)
+	}
+
+	if !submitted {
+		return rec.RecordResult(1, errors.New("nothing selected"))
+	}
+
+	return rec.RecordResult(0, nil)
 }
