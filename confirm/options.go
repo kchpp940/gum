@@ -3,7 +3,6 @@ package confirm
 import (
 	"time"
 
-	"github.com/charmbracelet/gum/internal/session"
 	"github.com/charmbracelet/gum/style"
 )
 
@@ -23,6 +22,4 @@ type Options struct {
 	ShowHelp        bool          `help:"Show help key binds" negatable:"" default:"true" env:"GUM_CONFIRM_SHOW_HELP"`
 	Timeout         time.Duration `help:"Timeout until confirm returns selected value or default if provided" default:"0s" env:"GUM_CONFIRM_TIMEOUT"`
 	Padding         string        `help:"Padding" default:"${defaultPadding}" group:"Style Flags" env:"GUM_CONFIRM_PADDING"`
-
-	Session session.Options `embed:"" prefix:"session." envprefix:"GUM_SESSION_"`
 }

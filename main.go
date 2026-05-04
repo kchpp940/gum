@@ -10,7 +10,6 @@ import (
 	"github.com/alecthomas/kong"
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/gum/internal/exit"
-	"github.com/charmbracelet/gum/internal/version"
 	"github.com/charmbracelet/lipgloss"
 	"github.com/muesli/termenv"
 )
@@ -39,10 +38,9 @@ func main() {
 			Version = "unknown (built from source)"
 		}
 	}
-	version.SetVersion(Version, CommitSHA)
-	fullVersion := fmt.Sprintf("gum version %s", Version)
+	version := fmt.Sprintf("gum version %s", Version)
 	if len(CommitSHA) >= shaLen {
-		fullVersion += " (" + CommitSHA[:shaLen] + ")"
+		version += " (" + CommitSHA[:shaLen] + ")"
 	}
 
 	gum := &Gum{}
@@ -56,7 +54,7 @@ func main() {
 			NoExpandSubcommands: true,
 		}),
 		kong.Vars{
-			"version":                 fullVersion,
+			"version":                 version,
 			"versionNumber":           Version,
 			"defaultHeight":           "0",
 			"defaultWidth":            "0",
