@@ -7,6 +7,7 @@ import (
 	"github.com/charmbracelet/bubbles/help"
 	"github.com/charmbracelet/bubbles/viewport"
 	tea "github.com/charmbracelet/bubbletea"
+	"github.com/charmbracelet/gum/internal/program"
 	"github.com/charmbracelet/gum/internal/stdin"
 	"github.com/charmbracelet/gum/internal/timeout"
 )
@@ -47,12 +48,12 @@ func (o Options) Run() error {
 	ctx, cancel := timeout.Context(o.Timeout)
 	defer cancel()
 
-	_, err := tea.NewProgram(
+	_, err := program.Run(
 		m,
 		tea.WithAltScreen(),
 		tea.WithReportFocus(),
 		tea.WithContext(ctx),
-	).Run()
+	)
 	if err != nil {
 		return fmt.Errorf("unable to start program: %w", err)
 	}

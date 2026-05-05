@@ -9,6 +9,7 @@ import (
 	"github.com/charmbracelet/bubbles/textinput"
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/gum/cursor"
+	"github.com/charmbracelet/gum/internal/program"
 	"github.com/charmbracelet/gum/internal/stdin"
 	"github.com/charmbracelet/gum/internal/timeout"
 	"github.com/charmbracelet/gum/style"
@@ -59,13 +60,12 @@ func (o Options) Run() error {
 	ctx, cancel := timeout.Context(o.Timeout)
 	defer cancel()
 
-	p := tea.NewProgram(
+	tm, err := program.Run(
 		m,
 		tea.WithOutput(os.Stderr),
 		tea.WithReportFocus(),
 		tea.WithContext(ctx),
 	)
-	tm, err := p.Run()
 	if err != nil {
 		return fmt.Errorf("failed to run input: %w", err)
 	}

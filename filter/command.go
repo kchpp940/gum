@@ -12,6 +12,7 @@ import (
 	"github.com/charmbracelet/bubbles/viewport"
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/gum/internal/files"
+	"github.com/charmbracelet/gum/internal/program"
 	"github.com/charmbracelet/gum/internal/stdin"
 	"github.com/charmbracelet/gum/internal/timeout"
 	"github.com/charmbracelet/gum/internal/tty"
@@ -143,7 +144,7 @@ func (o Options) Run() error {
 		}
 	}
 
-	tm, err := tea.NewProgram(m, options...).Run()
+	tm, err := program.Run(m, options...)
 	if err != nil {
 		return fmt.Errorf("unable to run filter: %w", err)
 	}
