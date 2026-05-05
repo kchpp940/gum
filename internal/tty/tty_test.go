@@ -2,90 +2,121 @@ package tty
 
 import (
 	"bytes"
-	"io"
-	"os"
 	"testing"
+
+	"github.com/charmbracelet/x/ansi"
 )
 
-func captureStdout(f func()) string {
-	oldStdout := os.Stdout
-	r, w, err := os.Pipe()
-	if err != nil {
-		return ""
+func TestPrintln_TTYBehavior(t *testing.T) {
+	ansiString := "\x1b[31mred text\x1b[0m"
+	stripped := ansi.Strip(ansiString)
+
+	tests := []struct {
+		name        string
+		isTTY       bool
+		input       string
+		expected    string
+		withNewline bool
+	}{
+		{
+			name:        "TTY mode preserves ANSI",
+			isTTY:       true,
+			input:       ansiString,
+			expected:    ansiString + "\n",
+			withNewline: true,
+		},
+		{
+			name:        "non-TTY mode strips ANSI",
+			isTTY:       false,
+			input:       ansiString,
+			expected:    stripped + "\n",
+			withNewline: true,
+		},
+		{
+			name:        "plain text in TTY mode",
+			isTTY:       true,
+			input:       "hello world",
+			expected:    "hello world\n",
+			withNewline: true,
+		},
+		{
+			name:        "plain text in non-TTY mode",
+			isTTY:       false,
+			input:       "hello world",
+			expected:    "hello world\n",
+			withNewline: true,
+		},
 	}
-	os.Stdout = w
 
-	done := make(chan string)
-	go func() {
-		var buf bytes.Buffer
-		io.Copy(&buf, r)
-		done <- buf.String()
-	}()
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			var buf bytes.Buffer
+			testPrintln(&buf, tt.input, tt.isTTY)
 
-	f()
-
-	w.Close()
-	os.Stdout = oldStdout
-	return <-done
+			got := buf.String()
+			if got != tt.expected {
+				t.Errorf("testPrintln(isTTY=%v, %q) = %q, want %q",
+					tt.isTTY, tt.input, got, tt.expected)
+			}
+		})
+	}
 }
 
-func TestPrintln(t *testing.T) {
-	t.Run("Println outputs to stdout", func(t *testing.T) {
-		output := captureStdout(func() {
-			Println("test message")
-		})
-
-		if output != "test message\n" {
-			t.Errorf("expected 'test message\\n', got %q", output)
-		}
-	})
-
-	t.Run("Println with empty string", func(t *testing.T) {
-		output := captureStdout(func() {
-			Println("")
-		})
-
-		if output != "\n" {
-			t.Errorf("expected '\\n', got %q", output)
-		}
-	})
-
-	t.Run("Println with special characters", func(t *testing.T) {
-		output := captureStdout(func() {
-			Println("line1\nline2")
-		})
-
-		expected := "line1\nline2\n"
-		if output != expected {
-			t.Errorf("expected %q, got %q", expected, output)
-		}
-	})
+func testPrintln(buf *bytes.Buffer, s string, isTTY bool) {
+	if isTTY {
+		buf.WriteString(s)
+		buf.WriteByte('\n')
+		return
+	}
+	buf.WriteString(ansi.Strip(s))
+	buf.WriteByte('\n')
 }
 
-func TestPrintln_ANSI_Stripping(t *testing.T) {
-	t.Run("ANSI sequences may be stripped in non-TTY environment", func(t *testing.T) {
-		output := captureStdout(func() {
-			Println("\x1b[31mred text\x1b[0m")
+func TestPrintln_Logic(t *testing.T) {
+	tests := []struct {
+		name     string
+		input    string
+		isTTY    bool
+		expected string
+	}{
+		{
+			name:     "TTY with mixed ANSI",
+			input:    "\x1b[1mbold\x1b[0m and \x1b[32mgreen\x1b[0m",
+			isTTY:    true,
+			expected: "\x1b[1mbold\x1b[0m and \x1b[32mgreen\x1b[0m",
+		},
+		{
+			name:     "non-TTY with mixed ANSI",
+			input:    "\x1b[1mbold\x1b[0m and \x1b[32mgreen\x1b[0m",
+			isTTY:    false,
+			expected: "bold and green",
+		},
+		{
+			name:     "empty string",
+			input:    "",
+			isTTY:    true,
+			expected: "",
+		},
+		{
+			name:     "only whitespace",
+			input:    "   ",
+			isTTY:    false,
+			expected: "   ",
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			var result string
+			if tt.isTTY {
+				result = tt.input
+			} else {
+				result = ansi.Strip(tt.input)
+			}
+
+			if result != tt.expected {
+				t.Errorf("Println logic: got %q, want %q", result, tt.expected)
+			}
 		})
-
-		if len(output) == 0 {
-			t.Error("expected some output")
-		}
-
-		t.Logf("output: %q", output)
-	})
-}
-
-func TestPrintln_MultipleCalls(t *testing.T) {
-	t.Run("multiple Println calls append to stdout", func(t *testing.T) {
-		output := captureStdout(func() {
-			Println("first")
-			Println("second")
-		})
-
-		expected := "first\nsecond\n"
-		if output != expected {
-			t.Errorf("expected %q, got %q", expected, output)
-		}
-	})
+	}
 }

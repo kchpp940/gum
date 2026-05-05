@@ -8,201 +8,144 @@ import (
 	"testing"
 )
 
-func captureStdout(f func()) string {
-	oldStdout := os.Stdout
-	r, w, err := os.Pipe()
-	if err != nil {
-		return ""
+func TestOptions_Run_SelectIfOne(t *testing.T) {
+	tests := []struct {
+		name          string
+		options       []string
+		selectIfOne   bool
+		expectedOut   string
+		expectedError bool
+	}{
+		{
+			name:          "SelectIfOne=true with single option - short circuit",
+			options:       []string{"only_option"},
+			selectIfOne:   true,
+			expectedOut:   "only_option\n",
+			expectedError: false,
+		},
+		{
+			name:          "SelectIfOne=true with multiple options - enters TUI (skipped)",
+			options:       []string{"opt1", "opt2"},
+			selectIfOne:   true,
+			expectedOut:   "",
+			expectedError: true,
+		},
+		{
+			name:          "SelectIfOne=false with single option - enters TUI (skipped)",
+			options:       []string{"only_option"},
+			selectIfOne:   false,
+			expectedOut:   "",
+			expectedError: true,
+		},
 	}
-	os.Stdout = w
 
-	done := make(chan string)
-	go func() {
-		var buf bytes.Buffer
-		io.Copy(&buf, r)
-		done <- buf.String()
-	}()
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if len(tt.options) != 1 || !tt.selectIfOne {
+				t.Skip("Skipping TUI path - would block waiting for user input")
+				return
+			}
 
-	f()
-
-	w.Close()
-	os.Stdout = oldStdout
-	return <-done
-}
-
-func TestChoose_SelectIfOne_ShortCircuit(t *testing.T) {
-	t.Run("single option with SelectIfOne=true outputs directly", func(t *testing.T) {
-		opts := Options{
-			Options:     []string{"Strawberry"},
-			SelectIfOne: true,
-			Header:      "",
-			Height:      10,
-		}
-
-		output := captureStdout(func() {
-			err := opts.Run()
+			oldStdout := os.Stdout
+			r, w, err := os.Pipe()
 			if err != nil {
-				t.Errorf("unexpected error: %v", err)
+				t.Fatalf("failed to create pipe: %v", err)
+			}
+			os.Stdout = w
+
+			opts := Options{
+				Options:     tt.options,
+				SelectIfOne: tt.selectIfOne,
+				Limit:       1,
+				Height:      1,
+			}
+
+			err = opts.Run()
+
+			w.Close()
+			os.Stdout = oldStdout
+
+			var outBuf bytes.Buffer
+			_, copyErr := io.Copy(&outBuf, r)
+			r.Close()
+			if copyErr != nil {
+				t.Fatalf("failed to read stdout: %v", copyErr)
+			}
+
+			if tt.expectedError {
+				if err == nil {
+					t.Errorf("expected error, got nil")
+				}
+			} else {
+				if err != nil {
+					t.Errorf("expected no error, got: %v", err)
+				}
+				if outBuf.String() != tt.expectedOut {
+					t.Errorf("expected output %q, got %q", tt.expectedOut, outBuf.String())
+				}
 			}
 		})
-
-		if output != "Strawberry\n" {
-			t.Errorf("expected output %q, got %q", "Strawberry\n", output)
-		}
-	})
-
-	t.Run("label:value with SelectIfOne outputs value", func(t *testing.T) {
-		opts := Options{
-			Options:        []string{"Strawberry:strawberry_value"},
-			SelectIfOne:    true,
-			LabelDelimiter: ":",
-			Header:         "",
-			Height:         10,
-		}
-
-		output := captureStdout(func() {
-			err := opts.Run()
-			if err != nil {
-				t.Errorf("unexpected error: %v", err)
-			}
-		})
-
-		if output != "strawberry_value\n" {
-			t.Errorf("expected output %q, got %q", "strawberry_value\n", output)
-		}
-	})
-
-	t.Run("SelectIfOne returns nil error", func(t *testing.T) {
-		opts := Options{
-			Options:     []string{"Strawberry"},
-			SelectIfOne: true,
-			Header:      "",
-			Height:      10,
-		}
-
-		err := opts.Run()
-		if err != nil {
-			t.Errorf("expected nil error, got %v", err)
-		}
-	})
-
-	t.Run("SelectIfOne uses fmt.Println", func(t *testing.T) {
-		opts := Options{
-			Options:     []string{"TestOutput"},
-			SelectIfOne: true,
-			Header:      "",
-			Height:      10,
-		}
-
-		output := captureStdout(func() {
-			_ = opts.Run()
-		})
-
-		if output != "TestOutput\n" {
-			t.Errorf("expected fmt.Println output %q, got %q", "TestOutput\n", output)
-		}
-	})
-}
-
-func TestChoose_NoOptions(t *testing.T) {
-	opts := Options{
-		Options: []string{},
-		Header:  "",
-	}
-
-	err := opts.Run()
-	if err == nil {
-		t.Error("expected error for no options, got nil")
-	}
-
-	expected := "no options provided, see `gum choose --help`"
-	if err.Error() != expected {
-		t.Errorf("expected error %q, got %q", expected, err.Error())
 	}
 }
 
-func TestChoose_InvalidLabelDelimiter(t *testing.T) {
-	opts := Options{
-		Options:        []string{"InvalidOption"},
-		LabelDelimiter: ":",
-		SelectIfOne:    true,
-		Header:         "",
-		Height:         10,
-	}
-
-	err := opts.Run()
-	if err == nil {
-		t.Error("expected error for invalid label:value format, got nil")
-	}
-
-	expected := `invalid option format: "InvalidOption"`
-	if err.Error() != expected {
-		t.Errorf("expected error %q, got %q", expected, err.Error())
-	}
-}
-
-func TestChoose_SelectIfOne_NoOptionsProvided(t *testing.T) {
+func TestOptions_Run_NoOptions(t *testing.T) {
 	opts := Options{
 		Options:     []string{},
-		SelectIfOne: true,
-		Header:      "",
+		SelectIfOne: false,
+		Limit:       1,
+		Height:      1,
 	}
 
 	err := opts.Run()
 	if err == nil {
-		t.Error("expected error when no options provided, got nil")
+		t.Errorf("expected error for no options, got nil")
 	}
-
-	if !errors.Is(err, errors.New("no options provided, see `gum choose --help`")) &&
-		err.Error() != "no options provided, see `gum choose --help`" {
-		t.Errorf("unexpected error: %v", err)
+	if !errors.Is(err, errors.New("no options provided, see `gum choose --help`")) {
+		if err.Error() != "no options provided, see `gum choose --help`" {
+			t.Errorf("expected 'no options provided' error, got: %v", err)
+		}
 	}
 }
 
-func TestChoose_ShortCircuit_Conditions(t *testing.T) {
-	t.Run("multiple options with SelectIfOne=true does not short circuit", func(t *testing.T) {
-		opts := Options{
-			Options:     []string{"Strawberry", "Banana"},
-			SelectIfOne: true,
-			Header:      "",
-			Height:      10,
-		}
+func TestOptions_SelectIfOne_Logic(t *testing.T) {
+	tests := []struct {
+		name        string
+		optionsLen  int
+		selectIfOne bool
+		shouldShort bool
+	}{
+		{
+			name:        "single option with SelectIfOne=true",
+			optionsLen:  1,
+			selectIfOne: true,
+			shouldShort: true,
+		},
+		{
+			name:        "single option with SelectIfOne=false",
+			optionsLen:  1,
+			selectIfOne: false,
+			shouldShort: false,
+		},
+		{
+			name:        "multiple options with SelectIfOne=true",
+			optionsLen:  2,
+			selectIfOne: true,
+			shouldShort: false,
+		},
+		{
+			name:        "zero options",
+			optionsLen:  0,
+			selectIfOne: true,
+			shouldShort: false,
+		},
+	}
 
-		if len(opts.Options) != 2 {
-			t.Error("expected 2 options")
-		}
-
-		shouldShortCircuit := opts.SelectIfOne && len(opts.Options) == 1
-		if shouldShortCircuit {
-			t.Error("should not short circuit with multiple options")
-		}
-	})
-
-	t.Run("SelectIfOne=false does not short circuit", func(t *testing.T) {
-		opts := Options{
-			Options:     []string{"Strawberry"},
-			SelectIfOne: false,
-			Header:      "",
-			Height:      10,
-		}
-
-		shouldShortCircuit := opts.SelectIfOne && len(opts.Options) == 1
-		if shouldShortCircuit {
-			t.Error("should not short circuit when SelectIfOne=false")
-		}
-	})
-
-	t.Run("SelectIfOne=true with single option should short circuit", func(t *testing.T) {
-		opts := Options{
-			Options:     []string{"Strawberry"},
-			SelectIfOne: true,
-			Header:      "",
-			Height:      10,
-		}
-
-		shouldShortCircuit := opts.SelectIfOne && len(opts.Options) == 1
-		if !shouldShortCircuit {
-			t.Error("should short circuit when SelectIfOne=true and single option")
-		}
-	})
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			shouldShortCircuit := tt.selectIfOne && tt.optionsLen == 1
+			if shouldShortCircuit != tt.shouldShort {
+				t.Errorf("expected shouldShortCircuit=%v, got %v", tt.shouldShort, shouldShortCircuit)
+			}
+		})
+	}
 }

@@ -5,156 +5,50 @@ import (
 	"testing"
 )
 
-func TestErrExit_ImplementsError(t *testing.T) {
-	t.Run("ErrExit implements error interface", func(t *testing.T) {
-		var err error = ErrExit(1)
-		if err == nil {
-			t.Error("expected non-nil error")
-		}
-	})
+func TestErrExit_Error(t *testing.T) {
+	tests := []struct {
+		name     string
+		code     ErrExit
+		expected string
+	}{
+		{"exit code 0", ErrExit(0), "exit 0"},
+		{"exit code 1", ErrExit(1), "exit 1"},
+		{"exit code 124 (timeout)", StatusTimeout, "exit 124"},
+		{"exit code 130 (aborted)", StatusAborted, "exit 130"},
+		{"exit code 255", ErrExit(255), "exit 255"},
+	}
 
-	t.Run("ErrExit(0) returns 'exit 0'", func(t *testing.T) {
-		err := ErrExit(0)
-		if err.Error() != "exit 0" {
-			t.Errorf("expected 'exit 0', got %q", err.Error())
-		}
-	})
-
-	t.Run("ErrExit(1) returns 'exit 1'", func(t *testing.T) {
-		err := ErrExit(1)
-		if err.Error() != "exit 1" {
-			t.Errorf("expected 'exit 1', got %q", err.Error())
-		}
-	})
-
-	t.Run("ErrExit(124) returns 'exit 124'", func(t *testing.T) {
-		err := ErrExit(124)
-		if err.Error() != "exit 124" {
-			t.Errorf("expected 'exit 124', got %q", err.Error())
-		}
-	})
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := tt.code.Error(); got != tt.expected {
+				t.Errorf("ErrExit(%d).Error() = %q, want %q", tt.code, got, tt.expected)
+			}
+		})
+	}
 }
 
-func TestErrExit_ErrorsAs(t *testing.T) {
-	t.Run("errors.As works with ErrExit", func(t *testing.T) {
-		err := ErrExit(1)
-		var exitErr ErrExit
-		if !errors.As(err, &exitErr) {
-			t.Error("expected errors.As to match ErrExit")
-		}
-		if exitErr != 1 {
-			t.Errorf("expected exit code 1, got %d", exitErr)
-		}
-	})
+func TestErrExit_Is(t *testing.T) {
+	err := ErrExit(1)
+	target := ErrExit(1)
 
-	t.Run("errors.As with different exit codes", func(t *testing.T) {
-		err := ErrExit(124)
-		var exitErr ErrExit
-		if !errors.As(err, &exitErr) {
-			t.Error("expected errors.As to match ErrExit")
-		}
-		if exitErr != 124 {
-			t.Errorf("expected exit code 124, got %d", exitErr)
-		}
-	})
+	if !errors.Is(err, target) {
+		t.Errorf("errors.Is(%v, %v) = false, want true", err, target)
+	}
 
-	t.Run("errors.As does not match non-ErrExit errors", func(t *testing.T) {
-		err := errors.New("some other error")
-		var exitErr ErrExit
-		if errors.As(err, &exitErr) {
-			t.Error("expected errors.As not to match non-ErrExit error")
-		}
-	})
+	if errors.Is(err, ErrExit(2)) {
+		t.Errorf("errors.Is(%v, ErrExit(2)) = true, want false", err)
+	}
 }
 
-func TestErrExit_Constants(t *testing.T) {
-	t.Run("StatusTimeout is 124", func(t *testing.T) {
-		if StatusTimeout != 124 {
-			t.Errorf("expected StatusTimeout=124, got %d", StatusTimeout)
-		}
-	})
+func TestErrExit_As(t *testing.T) {
+	err := ErrExit(42)
+	var target ErrExit
 
-	t.Run("StatusAborted is 130", func(t *testing.T) {
-		if StatusAborted != 130 {
-			t.Errorf("expected StatusAborted=130, got %d", StatusAborted)
-		}
-	})
+	if !errors.As(err, &target) {
+		t.Error("errors.As() returned false, want true")
+	}
 
-	t.Run("ErrExit(StatusTimeout) returns correct message", func(t *testing.T) {
-		err := ErrExit(StatusTimeout)
-		if err.Error() != "exit 124" {
-			t.Errorf("expected 'exit 124', got %q", err.Error())
-		}
-	})
-
-	t.Run("ErrExit(StatusAborted) returns correct message", func(t *testing.T) {
-		err := ErrExit(StatusAborted)
-		if err.Error() != "exit 130" {
-			t.Errorf("expected 'exit 130', got %q", err.Error())
-		}
-	})
-}
-
-func TestErrExit_Comparison(t *testing.T) {
-	t.Run("ErrExit values can be compared", func(t *testing.T) {
-		err1 := ErrExit(1)
-		err2 := ErrExit(1)
-		err3 := ErrExit(2)
-
-		if err1 != err2 {
-			t.Error("expected ErrExit(1) == ErrExit(1)")
-		}
-
-		if err1 == err3 {
-			t.Error("expected ErrExit(1) != ErrExit(2)")
-		}
-	})
-
-	t.Run("ErrExit can be used in switch", func(t *testing.T) {
-		err := ErrExit(1)
-		var result string
-
-		switch err {
-		case ErrExit(0):
-			result = "success"
-		case ErrExit(1):
-			result = "failure"
-		case ErrExit(124):
-			result = "timeout"
-		default:
-			result = "unknown"
-		}
-
-		if result != "failure" {
-			t.Errorf("expected 'failure', got %q", result)
-		}
-	})
-}
-
-func TestErrExit_NotSwallowed(t *testing.T) {
-	t.Run("wrapped ErrExit can be unwrapped", func(t *testing.T) {
-		originalErr := ErrExit(1)
-		wrappedErr := error(originalErr)
-
-		var exitErr ErrExit
-		if !errors.As(wrappedErr, &exitErr) {
-			t.Error("expected errors.As to find wrapped ErrExit")
-		}
-		if exitErr != 1 {
-			t.Errorf("expected exit code 1, got %d", exitErr)
-		}
-	})
-
-	t.Run("ErrExit type is preserved", func(t *testing.T) {
-		err := ErrExit(1)
-
-		var exitErr ErrExit
-		ok := errors.As(err, &exitErr)
-		if !ok {
-			t.Error("expected errors.As to match")
-		}
-		if exitErr != 1 {
-			t.Errorf("expected exit code 1, got %d", exitErr)
-		}
-	})
+	if target != ErrExit(42) {
+		t.Errorf("target = %v, want ErrExit(42)", target)
+	}
 }
